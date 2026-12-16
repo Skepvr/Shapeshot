@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0f13">
+<title>Shapeshot</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0d0f13; --panel: #14171d; --panel2: #1a1e26; --line: #262b35;
+    --text: #e8e6e1; --dim: #8b919c; --accent: #ffb02e; --accent2: #ff7a2e;
+    --good: #5bd68a; --bad: #ff5d5d; --mono: ui-monospace, "Roboto Mono", monospace;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, Roboto, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 14px 14px 40px; }
+  header { display: flex; align-items: center; gap: 10px; padding: 4px 2px 12px; }
+  .logo { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none;
+    background: conic-gradient(from 210deg, var(--accent), var(--accent2), #7a5cff, var(--accent)); }
+  .logo svg { width: 20px; height: 20px; }
+  header h1 { font-size: 19px; margin: 0; }
+  header .st { font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .st.ready .dot { background: var(--good); } .st.error .dot { background: var(--bad); }
+  header .grow { flex: 1; min-width: 0; }
+  .link { color: var(--dim); font-size: 13px; text-decoration: none; border: 1px solid var(--line); border-radius: 99px; padding: 6px 11px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 14px; }
+  .card h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .pic { aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; display: grid; place-items: center; text-align: center; color: var(--dim);
+    background: repeating-conic-gradient(#171a21 0 25%, #1b1f27 0 50%) 0 0 / 22px 22px; border: 1.5px dashed #3a414e; }
+  .pic img { width: 100%; height: 100%; object-fit: contain; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .btn { width: 100%; border: 0; border-radius: 12px; padding: 14px; font-weight: 650; cursor: pointer; font-size: 16px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1d1200; }
+  .btn:disabled { filter: grayscale(1) brightness(.6); }
+  .btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); font-weight: 600; font-size: 15px; }
+  details { margin-top: 12px; }
+  summary { color: var(--dim); font-size: 14px; cursor: pointer; padding: 4px 0; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 12px 0; }
+  .val { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+  .seg button { border: 0; background: transparent; padding: 9px 0; border-radius: 8px; color: var(--dim); font-size: 14px; }
+  .seg button.on { background: #2a303b; color: var(--text); }
+  .toggle { position: relative; width: 44px; height: 26px; flex: none; }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle span { position: absolute; inset: 0; background: #2d333e; border-radius: 99px; transition: .15s; }
+  .toggle span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #c8c8c8; transition: .15s; }
+  .toggle input:checked + span { background: var(--accent); }
+  .toggle input:checked + span::after { transform: translateX(18px); background: #1a1300; }
+  .num { width: 96px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; text-align: right; font-family: var(--mono); }
+  .progress { margin-top: 12px; display: none; } .progress.show { display: block; }
+  .bar { height: 7px; background: var(--panel2); border-radius: 99px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .4s; }
+  .stage { font-size: 13px; color: var(--dim); margin-top: 7px; }
+  .err { margin-top: 12px; padding: 10px 12px; background: #2a1517; border: 1px solid #5b2a2e; border-radius: 10px; color: #ffb4b4; font-size: 14px; display: none; }
+  .err.show { display: block; }
+  .viewer { position: relative; height: min(92vw, 440px); border-radius: 12px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #1c2029, #0d0f13 75%); touch-action: none; }
+  .viewer canvas { display: block; width: 100% !important; height: 100% !important; }
+  .viewer .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); text-align: center; padding: 20px; pointer-events: none; }
+  .tools { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .tools button { border: 1px solid var(--line); background: var(--panel2); color: var(--dim); border-radius: 99px; padding: 7px 13px; font-size: 13px; }
+  .tools button.on { color: var(--text); border-color: #4a5160; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chip { font-family: var(--mono); font-size: 12px; padding: 4px 9px; border-radius: 7px; background: var(--panel2); color: var(--dim); }
+  .chip.good { color: var(--good); } .chip.warn { color: var(--accent); }
+  .pane { display: none; } .pane.on { display: block; }
+  .files { display: grid; gap: 8px; margin-top: 12px; }
+  .file { display: flex; align-items: center; gap: 10px; padding: 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; color: var(--text); text-decoration: none; }
+  .file .ext { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 5px; background: #2a303b; color: var(--accent); }
+  .file .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .file .sz { color: var(--dim); font-size: 12px; font-family: var(--mono); }
+  .note { margin-top: 10px; font-size: 13px; color: var(--accent); }
+  .disabled { opacity: .45; pointer-events: none; }
+  .recent { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
+  .thumb { flex: none; width: 92px; scroll-snap-align: start; }
+  .thumb .im { width: 92px; height: 92px; border-radius: 12px; border: 1.5px solid var(--line); overflow: hidden;
+    background: repeating-conic-gradient(#171a21 0 25%, #1b1f27 0 50%) 0 0 / 14px 14px; }
+  .thumb.on .im { border-color: var(--accent); }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; }
+  .thumb span { display: block; font-size: 11px; color: var(--dim); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .none { color: var(--dim); font-size: 14px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/addons/" } }
+</script>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#1d1200" stroke-width="2.2" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg></div>
+    <div class="grow"><h1>Shapeshot</h1><div class="st" id="st"><span class="dot"></span><span id="stText">Connecting to your PC...</span></div></div>
+    <a class="link" id="changePc" href="shapeshot://setup" style="display:none">Change PC</a>
+  </header>
+
+  <section class="card">
+    <h2>1 &middot; Picture</h2>
+    <div class="pic" id="pic"><div>Take a photo of one object,<br>from a slight angle.</div></div>
+    <div class="two">
+      <button class="btn ghost" id="camBtn">&#128247; Take photo</button>
+      <button class="btn ghost" id="galBtn">&#128444; Gallery</button>
+    </div>
+    <input id="camIn" type="file" accept="image/*" capture="environment" hidden>
+    <input id="galIn" type="file" accept="image/*" hidden>
+    <details>
+      <summary>Settings</summary>
+      <div class="row"><span>Remove background</span><label class="toggle"><input id="rmbg" type="checkbox" checked><span></span></label></div>
+      <div class="row"><span>Subject size</span><span class="val" id="fgVal">85%</span></div>
+      <input id="fg" type="range" min="0.5" max="1" step="0.05" value="0.85">
+      <div class="row"><span>Detail</span></div>
+      <div class="seg" id="res"><button data-v="128">Low</button><button data-v="192">Med</button><button data-v="256" class="on">High</button><button data-v="320">Ultra</button></div>
+      <div class="row"><span>Smoothness</span><span class="val" id="smVal">3</span></div>
+      <input id="smooth" type="range" min="0" max="15" step="1" value="3">
+      <div class="row"><span>Remove floating bits</span><label class="toggle"><input id="floaters" type="checkbox" checked><span></span></label></div>
+    </details>
+    <button class="btn" id="go" disabled style="margin-top:12px">Make 3D model</button>
+    <div class="progress" id="prog"><div class="bar"><i id="barFill"></i></div><div class="stage" id="stage"></div></div>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section class="card" id="viewCard">
+    <h2>2 &middot; Your model</h2>
+    <div class="viewer" id="view"><div class="empty" id="empty">Your 3D model shows up here.<br>Drag to spin, pinch to zoom.</div></div>
+    <div class="tools" id="tools" style="display:none">
+      <button id="tColor" class="on">Color</button><button id="tClay">Clay</button><button id="tWire">Wire</button><button id="tSpin" class="on">Spin</button><button id="tReset">Reset</button>
+    </div>
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <section class="card disabled" id="exportCard">
+    <h2>3 &middot; Export</h2>
+    <div class="seg" id="kind"><button data-t="game" class="on">Game asset</button><button data-t="print">3D print</button></div>
+    <div class="pane on" id="pane-game">
+      <div class="row"><span>Triangles</span><select id="tris" class="num"><option>5000</option><option>10000</option><option selected>20000</option><option>50000</option><option>100000</option></select></div>
+      <div class="row"><span>Bake texture</span><label class="toggle"><input id="tex" type="checkbox"><span></span></label></div>
+      <div class="row"><span>Height (m)</span><input id="hm" class="num" type="number" inputmode="decimal" value="1" min="0.01" step="0.1"></div>
+      <button class="btn" id="expGame">Export GLB + OBJ</button>
+    </div>
+    <div class="pane" id="pane-print">
+      <div class="row"><span>Height (mm)</span><input id="hmm" class="num" type="number" inputmode="decimal" value="80" min="5" step="5"></div>
+      <div class="row"><span>Flat base</span><select id="fb" class="num"><option value="0">None</option><option value="3" selected>3%</option><option value="6">6%</option><option value="10">10%</option></select></div>
+      <button class="btn" id="expPrint">Export STL</button>
+    </div>
+    <div class="progress" id="eprog"><div class="bar"><i id="ebarFill"></i></div><div class="stage" id="estage"></div></div>
+    <div class="err" id="eerr"></div>
+    <div class="note" id="enote"></div>
+    <div class="files" id="files"></div>
+  </section>
+
+  <section class="card">
+    <h2>Recent</h2>
+    <div class="recent" id="recent"><span class="none">Models you make will appear here.</span></div>
+  </section>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const H = { 'X-Shapeshot': '1' };
+let picked = null, current = null, ready = false, busy = false;
+if (navigator.userAgent.includes('ShapeshotApp')) $('changePc').style.display = '';
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = 'shapeshot://setup'; throw new Error('This phone needs to be paired again.'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+  return d;
+}
+
+/* ---------- status ---------- */
+async function pollStatus() {
+  try {
+    const s = await api('/api/status');
+    $('st').className = 'st ' + s.state;
+    if (s.state === 'ready') { ready = true; $('stText').textContent = 'Connected · ' + (s.gpu_name || (s.fake ? 'test mode' : 'PC (CPU)')); }
+    else if (s.state === 'error') { $('stText').textContent = 'AI failed to load on the PC'; showErr('err', s.error || s.message); }
+    else { $('stText').textContent = 'PC: ' + s.message; setTimeout(pollStatus, 1500); }
+  } catch (e) { $('stText').textContent = "Can't reach your PC"; setTimeout(pollStatus, 3000); }
+  refreshGo();
+}
+function refreshGo() {
+  $('go').disabled = !(picked && ready && !busy);
+  $('go').textContent = !ready ? 'Waiting for your PC...' : busy ? 'Working on your PC...' : 'Make 3D model';
+}
+
+/* ---------- picture ---------- */
+$('camBtn').onclick = () => $('camIn').click();
+$('galBtn').onclick = () => $('galIn').click();
+for (const id of ['camIn', 'galIn']) $(id).onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  picked = f; $('pic').innerHTML = `<img src="${URL.createObjectURL(f)}" alt="">`;
+  hideErr('err'); refreshGo(); e.target.value = '';
+};
+$('fg').oninput = () => ($('fgVal').textContent = Math.round($('fg').value * 100) + '%');
+$('smooth').oninput = () => ($('smVal').textContent = $('smooth').value);
+let resolution = 256;
+$('res').querySelectorAll('button').forEach((b) => (b.onclick = () => {
+  $('res').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); resolution = +b.dataset.v;
+}));
+$('kind').querySelectorAll('button').forEach((b) => (b.onclick = () => {
+  $('kind').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'pane-' + b.dataset.t));
+}));
+
+/* ---------- jobs ---------- */
+function showErr(id, msg) { $(id).textContent = msg; $(id).classList.add('show'); }
+function hideErr(id) { $(id).classList.remove('show'); }
+async function runJob(jobId, bar, stage, prog) {
+  $(prog).classList.add('show');
+  while (true) {
+    await sleep(800);
+    const j = await api('/api/jobs/' + jobId);
+    $(bar).style.width = j.progress + '%'; $(stage).textContent = j.stage;
+    if (j.state === 'done') { setTimeout(() => $(prog).classList.remove('show'), 900); return j.result; }
+    if (j.state === 'error') { $(prog).classList.remove('show'); throw new Error(j.error); }
+  }
+}
+
+$('go').onclick = async () => {
+  busy = true; refreshGo(); hideErr('err');
+  const fd = new FormData();
+  fd.append('image', picked, picked.name || 'photo.jpg');
+  fd.append('remove_bg', $('rmbg').checked); fd.append('fg_ratio', $('fg').value);
+  fd.append('resolution', resolution); fd.append('smooth', $('smooth').value);
+  fd.append('remove_floaters', $('floaters').checked);
+  try {
+    const d = await api('/api/generate', { method: 'POST', headers: H, body: fd });
+    const res = await runJob(d.job_id, 'barFill', 'stage', 'prog');
+    await openModel(res); loadRecent();
+    $('viewCard').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { showErr('err', e.message); }
+  busy = false; refreshGo();
+};
+
+async function doExport(kind) {
+  if (!current) return;
+  hideErr('eerr'); $('enote').textContent = '';
+  const options = kind === 'game'
+    ? { target_faces: +$('tris').value, texture: $('tex').checked, tex_res: 1024, height_m: +$('hm').value }
+    : { height_mm: +$('hmm').value, flat_base: +$('fb').value };
+  $('expGame').disabled = $('expPrint').disabled = true;
+  try {
+    const d = await api('/api/export', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ model_id: current.id, kind, options }) });
+    const res = await runJob(d.job_id, 'ebarFill', 'estage', 'eprog');
+    current = res.model; renderFiles(current.exports);
+    const s = res.stats;
+    $('enote').textContent = (res.note ? res.note + ' ' : '') + `${s.triangles.toLocaleString()} triangles · ${s.size.join(' × ')} ${s.unit}` +
+      (s.volume_cm3 ? ` · ${s.volume_cm3} cm³` : '') + ' · tap a file to download';
+  } catch (e) { showErr('eerr', e.message); }
+  $('expGame').disabled = $('expPrint').disabled = false;
+}
+$('expGame').onclick = () => doExport('game');
+$('expPrint').onclick = () => doExport('print');
+
+const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+function renderFiles(list) {
+  $('files').innerHTML = '';
+  for (const f of list) {
+    const ext = f.name.endsWith('_obj.zip') ? 'OBJ' : f.name.split('.').pop().toUpperCase();
+    $('files').insertAdjacentHTML('beforeend', `<a class="file" href="${f.url}?download=1" download="${f.name}"><span class="ext">${ext}</span><span class="nm">${f.name}</span><span class="sz">${fmtSize(f.size)}</span></a>`);
+  }
+}
+
+/* ---------- recent ---------- */
+async function loadRecent() {
+  let items = [];
+  try { items = await api('/api/models'); } catch { return; }
+  const box = $('recent'); box.innerHTML = '';
+  if (!items.length) return (box.innerHTML = '<span class="none">Models you make will appear here.</span>');
+  for (const m of items) {
+    const el = document.createElement('div');
+    el.className = 'thumb' + (current && current.id === m.id ? ' on' : '');
+    el.dataset.id = m.id;
+    el.innerHTML = `<div class="im"><img src="${m.cutout_url}" alt="" loading="lazy"></div><span>${m.name}</span>`;
+    el.onclick = () => { openModel(m); $('viewCard').scrollIntoView({ behavior: 'smooth' }); };
+    box.appendChild(el);
+  }
+}
+
+async function openModel(m) {
+  current = m;
+  $('exportCard').classList.remove('disabled');
+  $('tex').disabled = !m.can_bake;
+  renderFiles(m.exports || []); $('enote').textContent = ''; hideErr('eerr');
+  document.querySelectorAll('.thumb').forEach((t) => t.classList.toggle('on', t.dataset.id === m.id));
+  const s = m.stats;
+  $('chips').innerHTML = `<span class="chip">${s.triangles.toLocaleString()} tris</span>` +
+    `<span class="chip ${s.watertight ? 'good' : 'warn'}">${s.watertight ? 'watertight' : 'has holes'}</span>` +
+    (m.seconds != null ? `<span class="chip">${m.seconds}s</span>` : '');
+  await viewer.load(m.preview_url);
+}
+
+/* ---------- viewer ---------- */
+const viewer = (() => {
+  const host = $('view');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  host.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(3, 5, 4); scene.add(key);
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x2a2118, 0.6));
+  const grid = new THREE.GridHelper(4, 20, 0x3a414e, 0x232832); grid.visible = false; scene.add(grid);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
+  const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+  const clay = new THREE.MeshStandardMaterial({ color: 0xd9d3c7, roughness: 0.55, side: THREE.DoubleSide });
+  let model = null, mode = 'color', wire = false, spin = true;
+  function resize() { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  new ResizeObserver(resize).observe(host); resize();
+  function frame() {
+    if (!model) return;
+    const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const r = size.length() / 2;
+    controls.target.copy(c); camera.position.set(c.x + r * 1.6, c.y + r * 0.9, c.z + r * 2.2);
+    camera.near = r / 100; camera.far = r * 50; camera.updateProjectionMatrix();
+    grid.scale.setScalar(Math.max(size.x, size.z) / 2.5); grid.position.y = box.min.y;
+  }
+  function look() { if (!model) return; clay.wireframe = wire; model.traverse((o) => { if (o.isMesh) { o.material = mode === 'clay' ? clay : o.userData.colorMat; o.material.wireframe = wire; } }); }
+  async function load(url) {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    if (model) { scene.remove(model); model.traverse((o) => o.geometry?.dispose()); }
+    model = gltf.scene;
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      const map = o.material?.map || null;
+      o.userData.colorMat = new THREE.MeshStandardMaterial({ vertexColors: !!o.geometry.attributes.color && !map, map, roughness: 0.75, side: THREE.DoubleSide });
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+    });
+    scene.add(model); grid.visible = true; look(); frame();
+    $('empty').style.display = 'none'; $('tools').style.display = 'flex';
+  }
+  const toggle = (id, on) => $(id).classList.toggle('on', on);
+  $('tColor').onclick = () => { mode = 'color'; toggle('tColor', true); toggle('tClay', false); look(); };
+  $('tClay').onclick = () => { mode = 'clay'; toggle('tClay', true); toggle('tColor', false); look(); };
+  $('tWire').onclick = () => { wire = !wire; toggle('tWire', wire); look(); };
+  $('tSpin').onclick = () => { spin = !spin; toggle('tSpin', spin); };
+  $('tReset').onclick = frame;
+  renderer.domElement.addEventListener('pointerdown', () => { spin = false; toggle('tSpin', false); });
+  const clock = new THREE.Clock();
+  (function loop() { requestAnimationFrame(loop); const dt = clock.getDelta(); if (model && spin) model.rotation.y += dt * 0.5; controls.update(); renderer.render(scene, camera); })();
+  return { load };
+})();
+
+pollStatus();
+loadRecent();
+</script>
+</body>
+</html>

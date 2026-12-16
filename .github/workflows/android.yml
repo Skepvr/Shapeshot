@@ -1,0 +1,61 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write   # lets the workflow publish the APK as a Release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HAS_OWN_KEY: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+      SHAPESHOT_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+      SHAPESHOT_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+      SHAPESHOT_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Use your own signing key (optional, from repo secrets)
+        if: env.HAS_OWN_KEY == 'true'
+        run: |
+          echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "SHAPESHOT_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk Shapeshot.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shapeshot-APK
+          path: Shapeshot.apk
+
+      - name: Publish as a GitHub Release (easy phone download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Shapeshot for Android (build ${{ github.run_number }})
+          make_latest: true
+          files: Shapeshot.apk
+          body: |
+            On your phone, tap **Shapeshot.apk** below to download it, then open it to install.
+            (Android will ask you to allow installs from your browser the first time.)

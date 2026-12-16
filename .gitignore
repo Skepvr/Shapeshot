@@ -1,0 +1,8 @@
+# Python / app data (never commit these)
+.venv/
+__pycache__/
+*.pyc
+models/
+outputs/
+triposr/
+config.json

@@ -1,0 +1,22 @@
+# PyTorch is installed separately by setup.bat (CUDA build).
+# TripoSR's needs
+omegaconf==2.3.0
+einops>=0.7.0
+transformers>=4.40,<5
+huggingface-hub
+imageio
+rembg
+onnxruntime
+xatlas
+moderngl
+# Shapeshot's needs
+flask>=3.0
+pillow
+numpy
+scipy
+scikit-image
+trimesh>=4.4
+fast-simplification
+shapely
+mapbox-earcut
+networkx

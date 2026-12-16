@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shapeshot</title>
+<style>
+  :root { --bg: #0d0f13; --panel: #14171d; --panel2: #1a1e26; --line: #262b35; --text: #e8e6e1; --dim: #8b919c; --accent: #ffb02e; --accent2: #ff7a2e; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, Roboto, sans-serif; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 28px 18px 40px; }
+  .logo { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; margin: 8px auto 14px;
+    background: conic-gradient(from 210deg, var(--accent), var(--accent2), #7a5cff, var(--accent)); }
+  .logo svg { width: 36px; height: 36px; }
+  h1 { text-align: center; margin: 0; font-size: 26px; }
+  .sub { text-align: center; color: var(--dim); margin: 4px 0 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+  .btn { width: 100%; border: 0; border-radius: 12px; padding: 15px; font: 650 16px system-ui; cursor: pointer;
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1d1200; }
+  .btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); font-weight: 600; }
+  label { display: block; color: var(--dim); font-size: 13px; margin: 12px 0 6px; }
+  input { width: 100%; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 13px; color: var(--text);
+    font: 16px ui-monospace, "Roboto Mono", monospace; }
+  input:focus { outline: none; border-color: var(--accent); }
+  .err { background: #2a1517; border: 1px solid #5b2a2e; color: #ffb4b4; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: none; }
+  .err.show { display: block; }
+  ol { color: var(--dim); padding-left: 20px; margin: 6px 0 0; } li { margin: 6px 0; } b { color: var(--text); }
+  .or { text-align: center; color: var(--dim); font-size: 13px; margin: 14px 0; }
+  .saved { display: none; } .saved.show { display: block; }
+  .row { display: flex; gap: 10px; margin-top: 10px; } .row .btn { flex: 1; }
+  .small { font-size: 13px; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#1d1200" stroke-width="2.2" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg></div>
+  <h1>Shapeshot</h1>
+  <p class="sub">Turn photos into 3D models with your PC</p>
+
+  <div class="err" id="err"></div>
+
+  <div class="card saved" id="savedCard">
+    <div class="small">Last PC</div>
+    <div id="savedAddr" style="font-family: ui-monospace, monospace; margin: 4px 0 2px;"></div>
+    <div class="row">
+      <button class="btn" id="retry">Try again</button>
+      <button class="btn ghost" id="forget">Forget PC</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <button class="btn" id="scan">Scan QR code</button>
+    <div class="or">or type it in</div>
+    <label for="addr">PC address</label>
+    <input id="addr" placeholder="100.101.102.103:7861" autocapitalize="off" autocomplete="off" spellcheck="false" inputmode="url">
+    <label for="key">Pairing key</label>
+    <input id="key" placeholder="ABCDE-FGHJK-LMNPQ-RSTUV" autocapitalize="characters" autocomplete="off" spellcheck="false">
+    <div style="margin-top:14px"><button class="btn ghost" id="connect">Connect</button></div>
+  </div>
+
+  <div class="card">
+    <b>How to pair</b>
+    <ol>
+      <li>On your PC, double-click <b>start-with-phone.bat</b> in the Shapeshot folder.</li>
+      <li>Click <b>Phone</b> at the top-left of Shapeshot.</li>
+      <li>Tap <b>Scan QR code</b> here and point at the code.</li>
+    </ol>
+    <p class="small">Away from home? Install <b>Tailscale</b> (free) on your PC and phone, sign both in with the same account, and scan the code marked "Tailscale".</p>
+  </div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const app = window.ShapeshotApp;
+  function render() {
+    const p = new URLSearchParams(location.hash.slice(1));
+    const err = p.get('error') || '', saved = p.get('saved') || '';
+    $('err').textContent = err; $('err').classList.toggle('show', !!err);
+    $('savedCard').classList.toggle('show', !!saved);
+    $('savedAddr').textContent = saved.replace(/^https?:\/\//, '');
+    if (saved && !$('addr').value) $('addr').value = saved.replace(/^https?:\/\//, '');
+  }
+  window.addEventListener('hashchange', render); render();
+  $('scan').onclick = () => app && app.scan();
+  $('connect').onclick = () => app && app.connect($('addr').value, $('key').value);
+  $('retry').onclick = () => app && app.retry();
+  $('forget').onclick = () => app && app.forget();
+  if (!app) { $('err').textContent = 'This page only works inside the Shapeshot app.'; $('err').classList.add('show'); }
+</script>
+</body>
+</html>
