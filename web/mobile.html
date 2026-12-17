@@ -274,10 +274,24 @@ function showErr(id, msg) { $(id).textContent = msg; $(id).classList.add('show')
 function hideErr(id) { $(id).classList.remove('show'); }
 async function runJob(jobId, bar, stage, prog) {
   $(prog).classList.add('show');
+  let misses = 0;
   while (true) {
-    await sleep(800);
-    const j = await api('/api/jobs/' + jobId);
-    $(bar).style.width = j.progress + '%'; $(stage).textContent = j.stage;
+    await sleep(misses ? 3000 : 700);
+    let j;
+    try {
+      const r = await fetch('/api/jobs/' + jobId);
+      if (r.status === 401) { location.href = 'shapeshot://setup'; throw new Error('This phone needs to be paired again.'); }
+      j = await r.json();
+      misses = 0;
+    } catch (e) {
+      if (e.message.includes('paired')) throw e;
+      // The PC can be too busy to answer while the AI loads. Keep waiting (~4 min).
+      if (++misses > 80) { $(prog).classList.remove('show'); throw new Error("Lost contact with Shapeshot on your PC. Check its window for an error."); }
+      $(stage).textContent = 'Your PC is busy, still waiting...';
+      continue;
+    }
+    $(bar).style.width = j.progress + '%';
+    $(stage).textContent = j.stage;
     if (j.state === 'done') { setTimeout(() => $(prog).classList.remove('show'), 900); return j.result; }
     if (j.state === 'error') { $(prog).classList.remove('show'); throw new Error(j.error); }
   }

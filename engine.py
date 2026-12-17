@@ -323,14 +323,60 @@ class HunyuanMVEngine:
         progress("Loading the multi-photo AI (Hunyuan3D-2mv)...")
         self._build(torch.float16 if self.cuda else torch.float32, gpu=self.cuda)
 
+    def _files(self):
+        """Find the downloaded config + weights (setup.bat puts them here)."""
+        folder = HY_MODELS / HY_REPO / HY_SUBFOLDER
+        if not (folder / "model.fp16.safetensors").exists():
+            from huggingface_hub import snapshot_download
+            snapshot_download(HY_REPO, local_dir=str(HY_MODELS / HY_REPO), allow_patterns=[
+                f"{HY_SUBFOLDER}/config.yaml", f"{HY_SUBFOLDER}/model.fp16.safetensors"])
+        return folder / "config.yaml", folder / "model.fp16.safetensors"
+
     def _build(self, dtype, gpu: bool):
+        """Memory-light loading. Hunyuan's own loader first builds the whole
+        model in full precision (~10 GB of RAM) and then copies the weights in,
+        which runs a 16 GB PC out of memory. Here the model is built as an
+        empty shell and the file's half-precision weights are dropped straight
+        in, so loading needs about the size of the file (~5 GB)."""
+        import safetensors.torch
         import torch
+        import yaml
+        from accelerate import init_empty_weights
         from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
+        from hy3dgen.shapegen.pipelines import instantiate_from_config
 
         self.pipe = None
         gc.collect()
-        pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            HY_REPO, subfolder=HY_SUBFOLDER, use_safetensors=True, variant="fp16",
+        config_path, ckpt_path = self._files()
+        cfg = yaml.safe_load(open(config_path))
+        flat = safetensors.torch.load_file(str(ckpt_path), device="cpu")
+        parts: dict = {}
+        for key in list(flat.keys()):
+            part, rest = key.split(".", 1)
+            parts.setdefault(part, {})[rest] = flat.pop(key)
+        del flat
+
+        def build(name, strict=True):
+            with init_empty_weights(include_buffers=False):
+                module = instantiate_from_config(cfg[name])
+            if name in parts:
+                module.load_state_dict(parts.pop(name), strict=strict, assign=True)
+            # anything the file didn't include (unused parts) gets real, empty memory
+            for mod in module.modules():
+                for pname, p in list(mod.named_parameters(recurse=False)):
+                    if p.is_meta:
+                        setattr(mod, pname, torch.nn.Parameter(torch.zeros(p.shape, dtype=dtype), requires_grad=False))
+            return module.to(dtype=dtype).eval().requires_grad_(False)
+
+        model = build("model")
+        vae = build("vae", strict=False)
+        conditioner = build("conditioner")
+        parts.clear()
+        gc.collect()
+        pipe = Hunyuan3DDiTFlowMatchingPipeline(
+            vae=vae, model=model, conditioner=conditioner,
+            scheduler=instantiate_from_config(cfg["scheduler"]),
+            image_processor=instantiate_from_config(cfg["image_processor"]),
             device="cpu", dtype=dtype,
         )
         if gpu:
@@ -364,17 +410,15 @@ class HunyuanMVEngine:
         try:
             return run()
         except Exception as e:  # noqa: BLE001
-            if not self.on_gpu:
-                raise RuntimeError(f"The multi-photo AI couldn't build a shape: {e}")
-            progress("GPU attempt failed - retrying on the CPU in full precision (several minutes)...")
-            import torch as _t
-            _t.cuda.empty_cache()
-            self._build(_t.float32, gpu=False)
-            try:
-                return run()
-            finally:
-                # go back to the fast GPU setup for next time
-                self._build(_t.float16, gpu=True)
+            if "out of memory" in str(e).lower():
+                raise RuntimeError(
+                    "Ran out of memory. Close other big programs (games, Chrome tabs), "
+                    "or use a lower Detail setting, then try again."
+                )
+            raise RuntimeError(
+                f"The multi-photo AI couldn't build a shape ({e}). "
+                "Try clearer photos with plain backgrounds, or use just the front photo."
+            )
 
     def to_cpu(self):
         pass  # with CPU offload it already gives the GPU back after each run
