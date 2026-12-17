@@ -87,7 +87,8 @@
   .note { margin-top: 10px; font-size: 13px; color: var(--accent); }
   .disabled { opacity: .45; pointer-events: none; }
   .recent { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
-  .thumb { flex: none; width: 92px; scroll-snap-align: start; }
+  .thumb { flex: none; width: 92px; scroll-snap-align: start; position: relative; }
+  .thumb .tx { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: #000c; color: #fff; font-size: 15px; line-height: 24px; padding: 0; z-index: 2; }
   .thumb .im { width: 92px; height: 92px; border-radius: 12px; border: 1.5px solid var(--line); overflow: hidden;
     background: repeating-conic-gradient(#171a21 0 25%, #1b1f27 0 50%) 0 0 / 14px 14px; }
   .thumb.on .im { border-color: var(--accent); }
@@ -237,7 +238,8 @@ function clearView(v) {
 function refreshMode() {
   const n = Object.keys(views).length;
   document.querySelector('.wrap').classList.toggle('multi', n > 1);
-  $('modeTxt').innerHTML = n <= 1 ? 'Add left, back and right photos for a more accurate shape (optional).'
+  $('modeTxt').innerHTML = n && !views.front ? '<b>Add a front photo</b> · it\'s the one Shapeshot always needs.'
+    : n <= 1 ? 'Add left, back and right photos for a more accurate shape (optional).'
     : !multiAvailable ? `<b>${n} photos</b> · multi-photo mode isn't installed on the PC yet (run setup.bat again).`
     : `<b>${n} photos</b> · multi-photo mode: slower, but the shape follows every angle.`;
 }
@@ -338,8 +340,14 @@ async function loadRecent() {
     const el = document.createElement('div');
     el.className = 'thumb' + (current && current.id === m.id ? ' on' : '');
     el.dataset.id = m.id;
-    el.innerHTML = `<div class="im"><img src="${m.cutout_url}" alt="" loading="lazy"></div><span>${m.name}</span>`;
+    el.innerHTML = `<div class="im"><img src="${m.cutout_url}" alt="" loading="lazy"></div><span>${m.name}</span><button class="tx" aria-label="Remove">&times;</button>`;
     el.onclick = () => { openModel(m); $('viewCard').scrollIntoView({ behavior: 'smooth' }); };
+    el.querySelector('.tx').onclick = async (e) => {
+      e.stopPropagation();
+      try { await api(`/api/models/${m.id}/hide`, { method: 'POST', headers: H }); el.remove(); }
+      catch (err) { showErr('eerr', err.message); }
+      if (!box.querySelector('.thumb')) box.innerHTML = '<span class="none">Models you make will appear here.</span>';
+    };
     box.appendChild(el);
   }
 }

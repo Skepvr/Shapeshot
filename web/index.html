@@ -54,7 +54,9 @@
   .mode { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.45; }
   .mode b { color: var(--accent); }
   .mvonly { display: none; } .multi .mvonly { display: flex; }
-  .drop .swap { position: absolute; top: 8px; right: 8px; font-size: 11px; padding: 3px 8px; border-radius: 99px; background: #000a; color: var(--dim); }
+  .drop .x { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: #000c; color: #fff; font-size: 16px; line-height: 26px; padding: 0; cursor: pointer; z-index: 2; }
+  .drop .x:hover, .slot .x:hover, .thumb .tx:hover { background: var(--bad); }
+  .drop .swap { position: absolute; bottom: 8px; right: 8px; font-size: 11px; padding: 3px 8px; border-radius: 99px; background: #000a; color: var(--dim); }
 
   /* ---- controls ---- */
   .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 12px 0; }
@@ -123,6 +125,8 @@
     background: repeating-conic-gradient(#171a21 0 25%, #1b1f27 0 50%) 0 0 / 14px 14px; position: relative; }
   .thumb img { width: 100%; height: 100%; object-fit: contain; }
   .thumb.on, .thumb:hover { border-color: var(--accent); }
+  .thumb .tx { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #000c; color: #fff; font-size: 13px; line-height: 20px; padding: 0; cursor: pointer; z-index: 2; opacity: 0; transition: opacity .12s; }
+  .thumb:hover .tx { opacity: 1; }
   .thumb span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 10px; padding: 2px 5px; background: #000b; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .none { color: var(--dim); font-size: 12.5px; }
 
@@ -291,9 +295,10 @@ function setView(view, file) {
   const url = URL.createObjectURL(file);
   if (view === 'front') {
     picked = file;
-    $('drop').querySelectorAll('img,.swap').forEach((n) => n.remove());
+    $('drop').querySelectorAll('img,.swap,.x').forEach((n) => n.remove());
     $('dropHint').style.display = 'none';
-    $('drop').insertAdjacentHTML('beforeend', `<img src="${url}" alt=""><span class="swap">click to change</span>`);
+    $('drop').insertAdjacentHTML('beforeend', `<img src="${url}" alt=""><span class="swap">click to change</span><button class="x" title="Remove">&times;</button>`);
+    $('drop').querySelector('.x').onclick = (e) => { e.stopPropagation(); clearView('front'); };
   } else {
     const el = document.querySelector(`.slot[data-v="${view}"]`);
     const lbl = view[0].toUpperCase() + view.slice(1);
@@ -304,6 +309,13 @@ function setView(view, file) {
 }
 function clearView(view) {
   delete views[view];
+  if (view === 'front') {
+    picked = null;
+    $('drop').querySelectorAll('img,.swap,.x').forEach((n) => n.remove());
+    $('dropHint').style.display = '';
+    refreshMode(); refreshGo();
+    return;
+  }
   const el = document.querySelector(`.slot[data-v="${view}"]`);
   const lbl = view[0].toUpperCase() + view.slice(1);
   el.innerHTML = `+ ${lbl}<span class="lbl">${lbl}</span>`;
@@ -323,6 +335,7 @@ function refreshMode() {
   const multi = n > 1;
   document.querySelector('aside').classList.toggle('multi', multi);
   $('modeTxt').innerHTML = !n ? 'Tip: add left, back and right photos too for a more accurate shape.'
+    : !views.front ? '<b>Add a front photo</b> &middot; it\'s the one Shapeshot always needs.'
     : !multi ? '<b>1 photo</b> &middot; fast mode (TripoSR). Add more angles below for a more accurate shape.'
     : !multiAvailable ? `<b>${n} photos</b> &middot; multi-photo mode isn't installed yet: run setup.bat again.`
     : `<b>${n} photos</b> &middot; multi-photo mode (Hunyuan3D-2mv). Slower, but the shape follows every angle.`;
@@ -443,10 +456,21 @@ async function loadRecent() {
     const el = document.createElement('div');
     el.className = 'thumb' + (current && current.id === m.id ? ' on' : '');
     el.title = `${m.name} · ${m.created}`;
-    el.innerHTML = `<img src="${m.cutout_url}" alt=""><span>${m.name}</span>`;
+    el.dataset.id = m.id;
+    el.innerHTML = `<img src="${m.cutout_url}" alt=""><span>${m.name}</span><button class="tx" title="Remove from Recent (files are kept)">&times;</button>`;
     el.onclick = () => openModel(m);
+    el.querySelector('.tx').onclick = (e) => { e.stopPropagation(); hideModel(m.id, el); };
     box.appendChild(el);
   }
+}
+
+async function hideModel(id, el) {
+  try {
+    const r = await fetch(`/api/models/${id}/hide`, { method: 'POST', headers: { 'X-Shapeshot': '1' } });
+    if (!r.ok) throw new Error();
+    el.remove();
+    if (!document.querySelector('#recent .thumb')) $('recent').insertAdjacentHTML('beforeend', '<span class="none">Models you make will appear here.</span>');
+  } catch { showErr('err', "Couldn't remove that model from Recent."); }
 }
 
 async function openModel(m) {
@@ -455,7 +479,7 @@ async function openModel(m) {
   $('tex').disabled = !m.can_bake;
   $('tex').parentElement.title = m.can_bake ? '' : 'Needs the real AI engine';
   renderFiles(m.exports || []); $('enote').textContent = ''; hideErr('eerr');
-  document.querySelectorAll('.thumb').forEach((t) => t.classList.toggle('on', t.querySelector('span')?.textContent === m.name && t.title.endsWith(m.created)));
+  document.querySelectorAll('.thumb').forEach((t) => t.classList.toggle('on', t.dataset.id === m.id));
   const s = m.stats;
   $('chips').innerHTML =
     `<span class="chip">${s.triangles.toLocaleString()} tris</span>` +

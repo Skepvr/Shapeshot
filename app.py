@@ -334,7 +334,10 @@ def api_models():
     for d in sorted(OUT.iterdir(), reverse=True):
         if (d / "meta.json").exists() and (d / "preview.glb").exists():
             try:
-                items.append(summary(d.name))
+                item = summary(d.name)
+                if item.get("hidden"):
+                    continue
+                items.append(item)
             except Exception:
                 pass
         if len(items) >= 40:
@@ -346,6 +349,17 @@ def api_models():
 def api_model(model_id):
     safe_dir(model_id)
     return jsonify(summary(model_id))
+
+
+@app.post("/api/models/<model_id>/hide")
+def api_hide(model_id):
+    """Removes a model from the Recent list. Its files stay in outputs/."""
+    d = safe_dir(model_id)
+    meta_path = d / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta["hidden"] = True
+    meta_path.write_text(json.dumps(meta, indent=2))
+    return jsonify(ok=True)
 
 
 @app.post("/api/open/<model_id>")
