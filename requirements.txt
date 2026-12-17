@@ -3,7 +3,8 @@
 omegaconf==2.3.0
 einops>=0.7.0
 transformers>=4.40,<5
-huggingface-hub
+# newer huggingface-hub (1.x+) breaks transformers 4.x - keep this pin
+huggingface-hub>=0.34,<1.0
 imageio
 rembg
 onnxruntime
@@ -20,3 +21,8 @@ fast-simplification
 shapely
 mapbox-earcut
 networkx
+# Multi-photo mode (Hunyuan3D-2mv)
+diffusers
+accelerate
+pymeshlab
+opencv-python

@@ -31,7 +31,7 @@ from PIL import Image, ImageOps  # noqa: E402
 
 import mesh_tools as mt  # noqa: E402
 import phone  # noqa: E402
-from engine import FakeEngine, TripoEngine  # noqa: E402
+from engine import FakeEngine, FakeMVEngine, HunyuanMVEngine, TripoEngine  # noqa: E402
 
 OUT = ROOT / "outputs"
 WEB = ROOT / "web"
@@ -44,6 +44,8 @@ app.before_request(phone.guard)
 
 FAKE = os.environ.get("SHAPESHOT_FAKE") == "1"
 engine = FakeEngine() if FAKE else TripoEngine()
+mv_engine = FakeMVEngine() if FAKE else HunyuanMVEngine()
+VIEWS = ("front", "left", "back", "right")
 status = {"state": "loading", "message": "Starting up...", "error": None}
 
 jobs: dict[str, dict] = {}
@@ -94,29 +96,62 @@ def summary(model_id: str) -> dict:
 
 
 # ------------------------------------------------------------------- jobs
-def run_generate(job_id: str, img_bytes: bytes, filename: str, opts: dict):
+def run_generate(job_id: str, imgs: dict, filename: str, opts: dict):
+    """imgs: {'front': bytes, optional 'left'/'back'/'right': bytes}"""
     pct = {"v": 5}
 
     def stage(msg, at=None):
-        pct["v"] = at if at is not None else min(pct["v"] + 15, 85)
+        pct["v"] = at if at is not None else min(pct["v"] + 10, 85)
         update(job_id, stage=msg, progress=pct["v"])
 
-    stage("Reading picture...", 5)
-    image = ImageOps.exif_transpose(Image.open(io.BytesIO(img_bytes)))
+    stage("Reading pictures...", 5)
+    images = {k: ImageOps.exif_transpose(Image.open(io.BytesIO(b))) for k, b in imgs.items()}
+    multi = len(images) > 1
     name = slug(Path(filename).stem)
     model_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{name}"
     d = OUT / model_id
     d.mkdir(parents=True, exist_ok=True)
-    image.save(d / "original.png")
+    for k, im in images.items():
+        im.save(d / ("original.png" if k == "front" else f"original_{k}.png"))
 
-    stage("Cutting out the subject..." if opts["remove_bg"] else "Preparing picture...", 12)
-    cut, model_in = engine.preprocess(image, opts["remove_bg"], opts["fg_ratio"])
+    stage("Cutting out the subject..." if opts["remove_bg"] else "Preparing pictures...", 10)
+    cut, model_in = engine.preprocess(images["front"], opts["remove_bg"], opts["fg_ratio"])
     cut.save(d / "cutout.png")
     model_in.save(d / "input.png")
 
-    stage("AI is imagining the 3D shape...", 25)
     t0 = time.time()
-    raw, code = engine.generate(model_in, opts["resolution"], progress=lambda m: stage(m))
+    code = None
+    if not multi:
+        stage("AI is imagining the 3D shape...", 25)
+        raw, code = engine.generate(model_in, opts["resolution"], progress=lambda m: stage(m))
+        engine_name = engine.name
+    else:
+        cuts = {"front": cut}
+        for k in VIEWS[1:]:
+            if k in images:
+                c, _ = engine.preprocess(images[k], opts["remove_bg"], opts["fg_ratio"])
+                c.save(d / f"cutout_{k}.png")
+                cuts[k] = c
+        ref = None
+        if opts["colorize"]:
+            stage("Reading colors from the front photo (TripoSR)...", 20)
+            ref, code = engine.generate(model_in, min(opts["resolution"], 256), progress=lambda m: stage(m))
+        stage("Making room on the GPU...", 35)
+        engine.park()
+        try:
+            if mv_engine.pipe is None:
+                mv_engine.load(progress=lambda m: stage(m))
+            shape = mv_engine.generate(cuts, opts["resolution"], progress=lambda m: stage(m))
+        finally:
+            engine.unpark()
+        if ref is not None:
+            stage("Lining the shape up with the photo colors...", 80)
+            raw, _ = mt.align_to_reference(shape, ref)
+            engine_name = f"{mv_engine.name} + TripoSR colors"
+        else:
+            raw = mt.raw_from_y_up(shape)
+            code = None
+            engine_name = mv_engine.name
     gen_secs = round(time.time() - t0, 1)
 
     stage("Cleaning up the mesh...", 88)
@@ -125,11 +160,13 @@ def run_generate(job_id: str, img_bytes: bytes, filename: str, opts: dict):
         import torch
         torch.save(code, d / "scene_code.pt")
     clean = mt.clean(raw, opts["remove_floaters"], opts["smooth"])
+    if len(clean.faces) > 300000:
+        clean = mt.decimate(clean, 250000)
     clean.export(d / "clean.ply")
     st = mt.export_preview(clean, d / "preview.glb")
 
     meta = {"name": name, "created": time.strftime("%Y-%m-%d %H:%M"), "options": opts,
-            "stats": st, "seconds": gen_secs, "engine": engine.name}
+            "stats": st, "seconds": gen_secs, "engine": engine_name, "views": list(images.keys())}
     (d / "meta.json").write_text(json.dumps(meta, indent=2))
     update(job_id, result=summary(model_id), stage="Done!", progress=100)
 
@@ -221,7 +258,8 @@ def files(model_id, p):
 
 @app.get("/api/status")
 def api_status():
-    return jsonify({**status, "fake": FAKE, "queue": work_q.qsize(), "phone": phone.PHONE_ENABLED})
+    return jsonify({**status, "fake": FAKE, "queue": work_q.qsize(), "phone": phone.PHONE_ENABLED,
+                    "multi_photo": mv_engine.available()})
 
 
 def _bool(v, default=False):
@@ -232,23 +270,33 @@ def _bool(v, default=False):
 
 @app.post("/api/generate")
 def api_generate():
-    f = request.files.get("image")
-    if not f:
-        return jsonify(error="No picture was sent."), 400
-    data = f.read()
-    try:
-        Image.open(io.BytesIO(data)).verify()
-    except Exception:
-        return jsonify(error="That file isn't a picture I can read (try PNG, JPG or WEBP)."), 400
+    files = {"front": request.files.get("image")}
+    for k in VIEWS[1:]:
+        files[k] = request.files.get(f"image_{k}")
+    files = {k: f for k, f in files.items() if f}
+    if "front" not in files:
+        return jsonify(error="Add a front photo first."), 400
+    imgs = {}
+    for k, f in files.items():
+        data = f.read()
+        try:
+            Image.open(io.BytesIO(data)).verify()
+        except Exception:
+            return jsonify(error=f"The {k} picture isn't one I can read (try PNG, JPG or WEBP)."), 400
+        imgs[k] = data
+    if len(imgs) > 1 and not mv_engine.available():
+        return jsonify(error="Multi-photo mode isn't installed yet. Run setup.bat again, then restart Shapeshot."), 400
     form = request.form
+    res = int(form.get("resolution", 256))
     opts = {
         "remove_bg": _bool(form.get("remove_bg"), True),
         "fg_ratio": min(max(float(form.get("fg_ratio", 0.85)), 0.5), 1.0),
-        "resolution": int(form.get("resolution", 256)) if int(form.get("resolution", 256)) in (128, 192, 256, 320) else 256,
+        "resolution": res if res in (128, 192, 256, 320) else 256,
         "smooth": min(max(int(form.get("smooth", 3)), 0), 30),
         "remove_floaters": _bool(form.get("remove_floaters"), True),
+        "colorize": _bool(form.get("colorize"), True),
     }
-    return jsonify(job_id=new_job(run_generate, data, f.filename or "picture", opts))
+    return jsonify(job_id=new_job(run_generate, imgs, files["front"].filename or "picture", opts))
 
 
 @app.post("/api/export")

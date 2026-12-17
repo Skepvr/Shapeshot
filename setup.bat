@@ -48,7 +48,7 @@ rem ---- 3. Libraries ----
 echo.
 echo Installing PyTorch with NVIDIA CUDA support (about 3 GB)...
 echo (CUDA 12.8 build: works on your GTX 1660 Super AND a future RTX 50-series card)
-"%VPY%" -m pip install torch --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+"%VPY%" -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128 || goto :fail
 
 echo.
 echo Installing the other libraries...

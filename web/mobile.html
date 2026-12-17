@@ -31,6 +31,18 @@
   .pic { aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; display: grid; place-items: center; text-align: center; color: var(--dim);
     background: repeating-conic-gradient(#171a21 0 25%, #1b1f27 0 50%) 0 0 / 22px 22px; border: 1.5px dashed #3a414e; }
   .pic img { width: 100%; height: 100%; object-fit: contain; }
+  .tiles { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr 1fr; gap: 8px; aspect-ratio: 4 / 3; }
+  .tile { position: relative; border-radius: 12px; overflow: hidden; display: grid; place-items: center; text-align: center; color: var(--dim); font-size: 13px;
+    background: repeating-conic-gradient(#171a21 0 25%, #1b1f27 0 50%) 0 0 / 18px 18px; border: 1.5px dashed #3a414e; }
+  .tile.front { grid-row: 1 / 4; }
+  .tile.sel { border: 2px solid var(--accent); }
+  .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .tile .lbl { position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: #000b; color: var(--text); z-index: 1; }
+  .tile.sel .lbl { background: var(--accent); color: #1d1200; }
+  .tile .x { position: absolute; right: 5px; top: 5px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: #000c; color: #fff; font-size: 15px; padding: 0; z-index: 2; }
+  .mode { font-size: 13px; color: var(--dim); margin-top: 10px; }
+  .mode b { color: var(--accent); }
+  .mvonly { display: none !important; } .multi .mvonly { display: flex !important; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
   .btn { width: 100%; border: 0; border-radius: 12px; padding: 14px; font-weight: 650; cursor: pointer; font-size: 16px;
     background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1d1200; }
@@ -96,14 +108,20 @@
   </header>
 
   <section class="card">
-    <h2>1 &middot; Picture</h2>
-    <div class="pic" id="pic"><div>Take a photo of one object,<br>from a slight angle.</div></div>
+    <h2>1 &middot; Pictures</h2>
+    <div class="tiles" id="tiles">
+      <div class="tile front sel" data-v="front"><span class="lbl">FRONT</span><div>Take a photo of one object,<br>from a slight angle.</div></div>
+      <div class="tile" data-v="left"><span class="lbl">LEFT</span>optional</div>
+      <div class="tile" data-v="back"><span class="lbl">BACK</span>optional</div>
+      <div class="tile" data-v="right"><span class="lbl">RIGHT</span>optional</div>
+    </div>
     <div class="two">
-      <button class="btn ghost" id="camBtn">&#128247; Take photo</button>
+      <button class="btn ghost" id="camBtn">&#128247; Take <span id="selName">front</span> photo</button>
       <button class="btn ghost" id="galBtn">&#128444; Gallery</button>
     </div>
     <input id="camIn" type="file" accept="image/*" capture="environment" hidden>
-    <input id="galIn" type="file" accept="image/*" hidden>
+    <input id="galIn" type="file" accept="image/*" multiple hidden>
+    <div class="mode" id="modeTxt"></div>
     <details>
       <summary>Settings</summary>
       <div class="row"><span>Remove background</span><label class="toggle"><input id="rmbg" type="checkbox" checked><span></span></label></div>
@@ -114,6 +132,7 @@
       <div class="row"><span>Smoothness</span><span class="val" id="smVal">3</span></div>
       <input id="smooth" type="range" min="0" max="15" step="1" value="3">
       <div class="row"><span>Remove floating bits</span><label class="toggle"><input id="floaters" type="checkbox" checked><span></span></label></div>
+      <div class="row mvonly"><span>Colors from front photo</span><label class="toggle"><input id="colorize" type="checkbox" checked><span></span></label></div>
     </details>
     <button class="btn" id="go" disabled style="margin-top:12px">Make 3D model</button>
     <div class="progress" id="prog"><div class="bar"><i id="barFill"></i></div><div class="stage" id="stage"></div></div>
@@ -180,6 +199,7 @@ async function pollStatus() {
   try {
     const s = await api('/api/status');
     $('st').className = 'st ' + s.state;
+    multiAvailable = s.multi_photo !== false; refreshMode();
     if (s.state === 'ready') { ready = true; $('stText').textContent = 'Connected · ' + (s.gpu_name || (s.fake ? 'test mode' : 'PC (CPU)')); }
     else if (s.state === 'error') { $('stText').textContent = 'AI failed to load on the PC'; showErr('err', s.error || s.message); }
     else { $('stText').textContent = 'PC: ' + s.message; setTimeout(pollStatus, 1500); }
@@ -191,14 +211,51 @@ function refreshGo() {
   $('go').textContent = !ready ? 'Waiting for your PC...' : busy ? 'Working on your PC...' : 'Make 3D model';
 }
 
-/* ---------- picture ---------- */
+/* ---------- pictures ---------- */
+const ORDER = ['front', 'left', 'back', 'right'];
+const views = {};
+let sel = 'front', multiAvailable = true;
+function select(v) {
+  sel = v;
+  document.querySelectorAll('.tile').forEach((t) => t.classList.toggle('sel', t.dataset.v === v));
+  $('selName').textContent = v;
+}
+function setView(v, f) {
+  views[v] = f;
+  const t = document.querySelector(`.tile[data-v="${v}"]`);
+  t.innerHTML = `<img src="${URL.createObjectURL(f)}" alt=""><span class="lbl">${v.toUpperCase()}</span><button class="x">&times;</button>`;
+  t.querySelector('.x').onclick = (e) => { e.stopPropagation(); clearView(v); };
+  if (v === 'front') picked = f;
+}
+function clearView(v) {
+  delete views[v];
+  const t = document.querySelector(`.tile[data-v="${v}"]`);
+  t.innerHTML = `<span class="lbl">${v.toUpperCase()}</span>${v === 'front' ? 'Take a photo of one object,<br>from a slight angle.' : 'optional'}`;
+  if (v === 'front') picked = null;
+  select(v); refreshMode(); refreshGo();
+}
+function refreshMode() {
+  const n = Object.keys(views).length;
+  document.querySelector('.wrap').classList.toggle('multi', n > 1);
+  $('modeTxt').innerHTML = n <= 1 ? 'Add left, back and right photos for a more accurate shape (optional).'
+    : !multiAvailable ? `<b>${n} photos</b> · multi-photo mode isn't installed on the PC yet (run setup.bat again).`
+    : `<b>${n} photos</b> · multi-photo mode: slower, but the shape follows every angle.`;
+}
+function addFiles(files) {
+  const list = [...files].filter((f) => f.type.startsWith('image/'));
+  list.slice(0, 4).forEach((f, i) => {
+    const v = i === 0 ? sel : (ORDER.find((x) => !views[x]) || sel);
+    setView(v, f);
+  });
+  const next = ORDER.find((x) => !views[x]);
+  select(next || sel);
+  hideErr('err'); refreshMode(); refreshGo();
+}
+document.querySelectorAll('.tile').forEach((t) => (t.onclick = () => select(t.dataset.v)));
 $('camBtn').onclick = () => $('camIn').click();
 $('galBtn').onclick = () => $('galIn').click();
-for (const id of ['camIn', 'galIn']) $(id).onchange = (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  picked = f; $('pic').innerHTML = `<img src="${URL.createObjectURL(f)}" alt="">`;
-  hideErr('err'); refreshGo(); e.target.value = '';
-};
+for (const id of ['camIn', 'galIn']) $(id).onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+refreshMode();
 $('fg').oninput = () => ($('fgVal').textContent = Math.round($('fg').value * 100) + '%');
 $('smooth').oninput = () => ($('smVal').textContent = $('smooth').value);
 let resolution = 256;
@@ -227,7 +284,9 @@ async function runJob(jobId, bar, stage, prog) {
 $('go').onclick = async () => {
   busy = true; refreshGo(); hideErr('err');
   const fd = new FormData();
-  fd.append('image', picked, picked.name || 'photo.jpg');
+  fd.append('image', views.front, views.front.name || 'photo.jpg');
+  for (const v of ['left', 'back', 'right']) if (views[v]) fd.append('image_' + v, views[v], views[v].name || v + '.jpg');
+  fd.append('colorize', $('colorize').checked);
   fd.append('remove_bg', $('rmbg').checked); fd.append('fg_ratio', $('fg').value);
   fd.append('resolution', resolution); fd.append('smooth', $('smooth').value);
   fd.append('remove_floaters', $('floaters').checked);

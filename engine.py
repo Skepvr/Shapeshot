@@ -217,6 +217,17 @@ class TripoEngine:
             "image": img.convert("RGBA"),
         }
 
+    def park(self):
+        """Move TripoSR off the GPU so the multi-photo AI has room."""
+        if self.model is not None and self.device.startswith("cuda"):
+            import torch
+            self.model.to("cpu")
+            torch.cuda.empty_cache()
+
+    def unpark(self):
+        if self.model is not None and self.device.startswith("cuda"):
+            self.model.to(self.device)
+
     def info(self):
         return {"device": "GPU" if self.device.startswith("cuda") else "CPU",
                 "gpu_name": self.gpu_name, "vram_gb": self.vram_gb, "engine": self.name}
@@ -269,3 +280,126 @@ class FakeEngine(TripoEngine):
 
     def info(self):
         return {"device": "CPU", "gpu_name": None, "vram_gb": None, "engine": self.name}
+
+
+# --------------------------------------------------------------------------
+# Multi-photo engine: Hunyuan3D-2mv (front / left / back / right photos)
+# --------------------------------------------------------------------------
+HUNYUAN_DIR = ROOT / "hunyuan"
+HY_REPO = "tencent/Hunyuan3D-2mv"
+HY_SUBFOLDER = "hunyuan3d-dit-v2-mv-turbo"   # 5-step "turbo" version
+HY_MODELS = ROOT / "models" / "hy3dgen"
+
+
+class HunyuanMVEngine:
+    """Shape from 1-4 labelled photos. Shape only (colors come from TripoSR).
+
+    6 GB cards: the model is ~5 GB, so it runs with CPU offload (each part
+    goes to the GPU only while it's working). Falls back to full precision on
+    the CPU if the GPU result comes out empty (some GTX 16xx cards misbehave
+    in half precision)."""
+
+    name = "Hunyuan3D-2mv"
+
+    def __init__(self):
+        self.pipe = None
+        self.cuda = False
+
+    def available(self) -> bool:
+        return (HUNYUAN_DIR / "hy3dgen" / "shapegen").is_dir()
+
+    def load(self, progress=lambda m: None):
+        if not self.available():
+            raise RuntimeError(
+                "The multi-photo AI isn't installed yet. Run setup.bat again "
+                "(it downloads it, about 5 GB), then restart Shapeshot."
+            )
+        if str(HUNYUAN_DIR) not in sys.path:
+            sys.path.insert(0, str(HUNYUAN_DIR))
+        import os
+        os.environ.setdefault("HY3DGEN_MODELS", str(HY_MODELS))
+        import torch
+        self.cuda = torch.cuda.is_available()
+        progress("Loading the multi-photo AI (Hunyuan3D-2mv)...")
+        self._build(torch.float16 if self.cuda else torch.float32, gpu=self.cuda)
+
+    def _build(self, dtype, gpu: bool):
+        import torch
+        from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
+
+        self.pipe = None
+        gc.collect()
+        pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+            HY_REPO, subfolder=HY_SUBFOLDER, use_safetensors=True, variant="fp16",
+            device="cpu", dtype=dtype,
+        )
+        if gpu:
+            pipe.enable_model_cpu_offload()
+            # the pipeline creates its working tensors on pipe.device, so point
+            # it at the GPU (the offload hooks move each part there as needed)
+            pipe.device = torch.device("cuda:0")
+        self.pipe = pipe
+        self.dtype = dtype
+        self.on_gpu = gpu
+
+    def generate(self, views: dict, resolution: int, progress=lambda m: None):
+        """views: {'front': RGBA PIL, 'left': ..., 'back': ..., 'right': ...}"""
+        import torch
+
+        def run():
+            mesh = self.pipe(
+                image=views,
+                num_inference_steps=5,
+                octree_resolution=int(resolution),
+                num_chunks=8000,
+                generator=torch.manual_seed(1234),
+                output_type="trimesh",
+                enable_pbar=False,
+            )[0]
+            if mesh is None or len(mesh.faces) == 0 or not np.isfinite(mesh.vertices).all():
+                raise ValueError("empty result")
+            return mesh
+
+        progress(f"Multi-photo AI is building the shape from {len(views)} photos...")
+        try:
+            return run()
+        except Exception as e:  # noqa: BLE001
+            if not self.on_gpu:
+                raise RuntimeError(f"The multi-photo AI couldn't build a shape: {e}")
+            progress("GPU attempt failed - retrying on the CPU in full precision (several minutes)...")
+            import torch as _t
+            _t.cuda.empty_cache()
+            self._build(_t.float32, gpu=False)
+            try:
+                return run()
+            finally:
+                # go back to the fast GPU setup for next time
+                self._build(_t.float16, gpu=True)
+
+    def to_cpu(self):
+        pass  # with CPU offload it already gives the GPU back after each run
+
+
+class FakeMVEngine(HunyuanMVEngine):
+    """Test stand-in: makes the front stand-in shape, turned and scaled oddly,
+    so the alignment step gets exercised."""
+    name = "Test multi-photo engine (no AI)"
+
+    def available(self):
+        return True
+
+    def load(self, progress=lambda m: None):
+        progress("Loading test multi-photo engine...")
+
+    def generate(self, views, resolution, progress=lambda m: None):
+        import trimesh
+        progress(f"Building a stand-in shape from {len(views)} photos...")
+        fe = FakeEngine()
+        front = views["front"]
+        arr = np.asarray(front.convert("RGBA")).astype(np.float32) / 255
+        rgb = arr[:, :, :3] * arr[:, :, 3:4] + (1 - arr[:, :, 3:4]) * 0.5
+        mesh, _ = fe.generate(Image.fromarray((rgb * 255).astype(np.uint8)), 192)
+        m = trimesh.Trimesh(mesh.vertices, mesh.faces, process=False)   # shape only
+        m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+        m.apply_scale(2.3)
+        return m

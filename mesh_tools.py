@@ -187,3 +187,84 @@ def to_bytes_glb(mesh: trimesh.Trimesh) -> bytes:
     buf = io.BytesIO()
     mesh.export(buf, file_type="glb")
     return buf.getvalue()
+
+
+# ----------------------------------------------------------- multi-photo
+def _axis_rotations() -> list[np.ndarray]:
+    """All 24 ways to point a cube (every axis-aligned orientation)."""
+    mats = []
+    for perm in ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)):
+        for signs in np.array(np.meshgrid([1, -1], [1, -1], [1, -1])).T.reshape(-1, 3):
+            m = np.zeros((3, 3))
+            for i, (p, s) in enumerate(zip(perm, signs)):
+                m[i, p] = s
+            if np.linalg.det(m) > 0:  # rotations only, no mirror images
+                mats.append(m)
+    return mats
+
+
+def _normalize(points: np.ndarray):
+    lo, hi = points.min(0), points.max(0)
+    center, size = (lo + hi) / 2, float((hi - lo).max()) or 1.0
+    return center, size
+
+
+def align_to_reference(target: trimesh.Trimesh, reference: trimesh.Trimesh,
+                       samples: int = 2500, copy_colors: bool = True) -> tuple[trimesh.Trimesh, float]:
+    """Move `target` (e.g. the multi-photo shape) into the position, size and
+    facing of `reference` (the single-photo TripoSR model), then copy the
+    reference's colors onto it. Tries all 24 orientations + ICP, keeps the best.
+    Returns (aligned mesh, fit cost)."""
+    from scipy.spatial import cKDTree
+
+    rng = np.random.default_rng(0)
+    t_pts = trimesh.sample.sample_surface(target, samples, seed=1)[0]
+    r_pts = trimesh.sample.sample_surface(reference, samples, seed=2)[0]
+    tc, ts = _normalize(np.asarray(target.vertices))
+    rc, rs = _normalize(np.asarray(reference.vertices))
+    tn = (t_pts - tc) / ts
+    rn = (r_pts - rc) / rs
+    tree = cKDTree(rn)
+
+    best = (np.inf, np.eye(4))
+    for rot in _axis_rotations():
+        init = np.eye(4)
+        init[:3, :3] = rot
+        try:
+            m, _, cost = trimesh.registration.icp(tn, rn, initial=init, threshold=1e-5,
+                                                  max_iterations=25, reflection=False,
+                                                  translation=True, scale=True)
+        except Exception:
+            continue
+        # symmetric fit: target->ref plus ref->target distance
+        moved = trimesh.transform_points(tn, m)
+        d1 = tree.query(moved)[0].mean()
+        d2 = cKDTree(moved).query(rn)[0].mean()
+        score = d1 + d2
+        if score < best[0]:
+            best = (score, m)
+    del rng
+
+    # full transform: un-normalize target -> best fit -> reference's real size/place
+    to_norm = np.eye(4); to_norm[:3, :3] /= ts; to_norm[:3, 3] = -tc / ts
+    from_norm = np.eye(4); from_norm[:3, :3] *= rs; from_norm[:3, 3] = rc
+    full = from_norm @ best[1] @ to_norm
+
+    out = trimesh.Trimesh(np.asarray(target.vertices).copy(), np.asarray(target.faces).copy(), process=False)
+    out.apply_transform(full)
+    if copy_colors and _has_vertex_colors(reference):
+        _, idx = cKDTree(reference.vertices).query(out.vertices)
+        out.visual.vertex_colors = np.asarray(reference.visual.vertex_colors)[idx]
+    trimesh.repair.fix_normals(out)
+    return out, float(best[0])
+
+
+def raw_from_y_up(mesh_yup: trimesh.Trimesh) -> trimesh.Trimesh:
+    """For a Y-up mesh with no reference: scale to ~TripoSR size and convert
+    to the 'raw' frame the rest of the app expects."""
+    m = mesh_yup.copy()
+    c, s = _normalize(np.asarray(m.vertices))
+    m.apply_translation(-c)
+    m.apply_scale(1.0 / s)
+    m.apply_transform(np.linalg.inv(Y_UP_FROM_RAW))
+    return m
