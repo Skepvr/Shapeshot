@@ -9,6 +9,7 @@ Shapeshot AI engine: wraps TripoSR (single image -> 3D mesh).
 from __future__ import annotations
 
 import gc
+import traceback
 import sys
 import types
 from pathlib import Path
@@ -379,14 +380,38 @@ class HunyuanMVEngine:
             image_processor=instantiate_from_config(cfg["image_processor"]),
             device="cpu", dtype=dtype,
         )
+        self._last_hook = None
         if gpu:
-            pipe.enable_model_cpu_offload()
-            # the pipeline creates its working tensors on pipe.device, so point
-            # it at the GPU (the offload hooks move each part there as needed)
-            pipe.device = torch.device("cuda:0")
+            self._attach_offload(pipe, torch.device("cuda:0"))
         self.pipe = pipe
         self.dtype = dtype
         self.on_gpu = gpu
+
+    def _attach_offload(self, pipe, device):
+        """Keep the weights in normal memory and move each part (image reader ->
+        shape model -> mesh decoder) onto the GPU only while it runs; the part
+        before it moves back off first. Hunyuan's own enable_model_cpu_offload()
+        is broken (it uses an attribute the pipeline doesn't have)."""
+        from accelerate import cpu_offload_with_hook
+
+        hook = None
+        for part in (pipe.conditioner, pipe.model, pipe.vae):
+            _, hook = cpu_offload_with_hook(part, device, prev_module_hook=hook)
+        self._last_hook = hook
+        # the pipeline makes its working tensors on pipe.device
+        pipe.device = device
+
+    def _free_gpu(self):
+        """Move the last part (mesh decoder) off the GPU so TripoSR fits again."""
+        hook = getattr(self, "_last_hook", None)
+        if hook is not None:
+            hook.offload()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     def generate(self, views: dict, resolution: int, progress=lambda m: None):
         """views: {'front': RGBA PIL, 'left': ..., 'back': ..., 'right': ...}"""
@@ -408,8 +433,10 @@ class HunyuanMVEngine:
 
         progress(f"Multi-photo AI is building the shape from {len(views)} photos...")
         try:
-            return run()
+            with torch.no_grad():
+                return run()
         except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
             if "out of memory" in str(e).lower():
                 raise RuntimeError(
                     "Ran out of memory. Close other big programs (games, Chrome tabs), "
@@ -419,6 +446,8 @@ class HunyuanMVEngine:
                 f"The multi-photo AI couldn't build a shape ({e}). "
                 "Try clearer photos with plain backgrounds, or use just the front photo."
             )
+        finally:
+            self._free_gpu()
 
     def to_cpu(self):
         pass  # with CPU offload it already gives the GPU back after each run
